@@ -36,7 +36,7 @@ import { networkInterfaces } from 'node:os'
 export const name = 'pen-gateway'
 export const inject = ['webServer']
 
-const PLUGIN_VERSION = '1.2.0'
+const PLUGIN_VERSION = '1.2.1'
 
 export const Config = z.object({
   /** 旧版 HTTP 回退通道的目标端口（宿主 webserver） */
@@ -461,8 +461,8 @@ export function apply(ctx, config) {
 
   let approvalSeq = 0
   const parked = new Map()          // id → { info, resolve }
+  let activeWatches = 0             // 正在挂着的 /watch 长轮询数（笔端真在盯着）
   let lastPenSeen = 0               // 笔端最近一次访问 /api/pen/* 的时间
-  const PEN_ACTIVE_MS = 20_000      // 静默这么久就认为笔端没在用
   const APPROVALS_ENABLED = config.approvals !== false
 
   function parkApproval(request) {
@@ -509,29 +509,39 @@ export function apply(ctx, config) {
     try {
       if (!APPROVALS_ENABLED) return next()
       if (!request || typeof request.toolName !== 'string') return next()
-      /* 笔端最近没动静 → 维持原样，只让浏览器 UI 处理 */
-      if (Date.now() - lastPenSeen > PEN_ACTIVE_MS) return next()
+      /* 判据是「笔端有没有 /watch 挂在半空中」——不能用「最近访问过」，
+       * 否则我自己的 curl 就能把它骗成在线，审批会挂死在一个没人应答的通道上。 */
+      if (activeWatches === 0) return next()
       const ticket = parkApproval(request)
-      ctx.logger?.info?.(`[pen-gateway] 审批请求 ${ticket.info.toolName}（${ticket.info.id}）转给笔端`)
-      return new Promise((resolve) => {
-        let done = false
-        const finish = (o) => {
-          if (done) return
-          done = true
-          parked.delete(ticket.info.id)
-          resolve(o)
-        }
-        ticket.promise.then((o) => { if (o) finish(o) })
-        setTimeout(() => {
-          if (done) return
-          Promise.resolve().then(next).then(finish, () => finish('unavailable'))
-        }, 1500)
+      ctx.logger?.info?.(`[pen-gateway] 审批请求 ${ticket.info.toolName}（${ticket.info.id}）→ 笔端 + 浏览器并行`)
+      /* 两条通道同时进行，谁先答都算数：
+       *  - 笔端：/watch 立刻返回 approvals，用户点「允许/拒绝」走 /approve
+       *  - 浏览器：照旧走 DSH 自己的桥
+       * 只等笔端会让「笔开着但人不在旁边」的操作卡死，所以不能独占。 */
+      /* 浏览器桥在「没有 UI 在听」时返回 'unavailable'——那不是用户的决定，
+       * 不能让它抢掉笔端的应答（否则笔端点允许也没用）。只有真正的
+       * allowed-once / rejected / cancelled 才算浏览器给了结论。 */
+      const viaPen = ticket.promise.then((o) => (o ? o : 'unavailable'))
+      const viaBrowser = Promise.resolve().then(next).catch(() => 'unavailable')
+        .then((o) => (o === 'unavailable' ? undefined : o))
+      const settled = Promise.race([
+        viaPen,
+        viaBrowser.then((o) => (o === undefined ? new Promise(() => {}) : o)),
+      ])
+      /* 无论谁赢，都要把笔端那条挂起记录收掉——否则浏览器答完后
+       * 笔端还会看到一个已经失效的审批卡。 */
+      return settled.then((o) => {
+        parked.delete(ticket.info.id)
+        return o
+      }, (e) => {
+        parked.delete(ticket.info.id)
+        throw e
       })
     } catch (e) {
       ctx.logger?.warn?.(`[pen-gateway] 审批拦截失败：${e instanceof Error ? e.message : String(e)}`)
       return next()
     }
-  }, { prepend: true, global: true })
+  }, { prepend: true })
 
   /* ============================ 权限管理（预设 + 策略） ============================ */
 
@@ -667,6 +677,8 @@ export function apply(ctx, config) {
       if (!sessionId) return sendJson(res, 200, { ok: false, error: 'sessionId required' })
       const t0 = Date.now()
       let changed = false
+      activeWatches += 1
+      try {
       while (Date.now() - t0 < waitMs) {
         if (pendingApprovals(sessionId).length) { changed = true; break }
         try {
@@ -677,6 +689,7 @@ export function apply(ctx, config) {
         } catch {}
         await new Promise((r) => setTimeout(r, 400))
       }
+      } finally { activeWatches = Math.max(0, activeWatches - 1) }
       try {
         const t = await foldHistory(sessionId, 6, { wantMeta: true })
         const items2 = await listSessions()
