@@ -36,7 +36,7 @@ import { networkInterfaces } from 'node:os'
 export const name = 'pen-gateway'
 export const inject = ['webServer']
 
-const PLUGIN_VERSION = '1.2.1'
+const PLUGIN_VERSION = '1.2.2'
 
 export const Config = z.object({
   /** 旧版 HTTP 回退通道的目标端口（宿主 webserver） */
@@ -462,6 +462,7 @@ export function apply(ctx, config) {
   let approvalSeq = 0
   const parked = new Map()          // id → { info, resolve }
   let activeWatches = 0             // 正在挂着的 /watch 长轮询数（笔端真在盯着）
+  const PEN_PRIORITY_MS = 5_000     // 笔端抢先应答的窗口；过了就让浏览器桥接手
   let lastPenSeen = 0               // 笔端最近一次访问 /api/pen/* 的时间
   const APPROVALS_ENABLED = config.approvals !== false
 
@@ -522,8 +523,17 @@ export function apply(ctx, config) {
        * 不能让它抢掉笔端的应答（否则笔端点允许也没用）。只有真正的
        * allowed-once / rejected / cancelled 才算浏览器给了结论。 */
       const viaPen = ticket.promise.then((o) => (o ? o : 'unavailable'))
-      const viaBrowser = Promise.resolve().then(next).catch(() => 'unavailable')
-        .then((o) => (o === 'unavailable' ? undefined : o))
+      /* 给笔端一个优先窗口：笔端在盯着（activeWatches>0）时，先压住浏览器桥
+       * PEN_PRIORITY_MS，让笔上的人有机会点。窗口一过无论笔端答没答都放给浏览器，
+       * 所以「笔开着但人不在旁边」绝不会像旧版那样把请求挂死。 */
+      const viaBrowser = new Promise((r) => {
+        setTimeout(() => {
+          Promise.resolve().then(next).then(
+            (o) => r(o === 'unavailable' ? undefined : o),
+            () => r(undefined),
+          )
+        }, PEN_PRIORITY_MS)
+      })
       const settled = Promise.race([
         viaPen,
         viaBrowser.then((o) => (o === undefined ? new Promise(() => {}) : o)),

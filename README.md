@@ -26,8 +26,9 @@ DSH 的 web API（`/api/*`）是给浏览器用的：一次会话历史读返回
 - **长轮询**：`/watch` 挂起最多 25 秒，会话一有动静立刻返回（近似「服务器主动推送」）
 - **运行时审批**：DSH 的 `approval/request` 是瀑布事件，浏览器桥在没开网页时会把请求挂死。
   插件用 `prepend` 抢在最前，判据是「有没有 `/watch` 长轮询挂着」——只有笔端真的在盯着时才接管，
-  然后把请求**同时**给笔端弹窗和浏览器 UI，谁先答都算数。浏览器的 `unavailable`
-  （没有 UI 在听）不算结论，不会抢掉笔端的应答。笔端没在盯着则完全不插手
+  然后先压住浏览器桥 **5 秒**让笔上的人有机会点，窗口一过无论笔端答没答都放给浏览器
+  （所以「笔开着但人不在旁边」绝不会把请求挂死）。浏览器的 `unavailable`（没有 UI 在听）
+  不算结论，不会抢掉笔端的应答。笔端没在盯着则完全不插手
 - **权限管理**：`/perm` 读取/切换 DSH 权限预设（审批策略 + 沙箱档位），走宿主的 `permissionPresets` 服务
 - **纯路径式缓存接口**：`/s/<id>`、`/h/<hex>`。
   有些嵌入式运行时（如有道词典笔的 falcon）**用 `downloadFile` 下载时会丢掉 URL 的 query**，
@@ -74,7 +75,7 @@ dsh plugin --profile web add https://github.com/panderQWQ/pen-dsh-gateway/archiv
 
 ```bash
 curl -s http://127.0.0.1:3080/api/pen/health
-# {"ok":true,"plugin":"pen-gateway","version":"1.2.1"}
+# {"ok":true,"plugin":"pen-gateway","version":"1.2.2"}
 ```
 
 ### 让笔连得上（网络与防火墙）
