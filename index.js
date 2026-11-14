@@ -36,7 +36,7 @@ import { networkInterfaces } from 'node:os'
 export const name = 'pen-gateway'
 export const inject = ['webServer']
 
-const PLUGIN_VERSION = '1.3.0'
+const PLUGIN_VERSION = '1.4.0'
 
 export const Config = z.object({
   /** 旧版 HTTP 回退通道的目标端口（宿主 webserver） */
@@ -247,15 +247,39 @@ export function apply(ctx, config) {
   /* ============================ 会话列表 ============================ */
 
   let listCache = { at: 0, items: null }
+  /* 工作区 + 归档名单。0.1.7 删掉了 workspace.list 这个 RPC，但宿主服务
+   * workspaceRegistry 还在：list() 给工作区实体，archivedSessionIds 给归档名单。
+   * 两者都是同步只读，拿不到时退回「无分组 / 不过滤」，绝不让列表功能挂掉。 */
+  function workspaceView() {
+    const reg = safeGet('workspaceRegistry')
+    if (!reg || typeof reg.list !== 'function') return { workspaces: [], archived: new Set(), ok: false }
+    let workspaces = []
+    try {
+      workspaces = (reg.list() ?? []).map((w) => ({
+        id: String(w.id ?? ''),
+        title: String(w.title ?? ''),
+        path: String(w.path ?? ''),
+        sessionIds: Array.isArray(w.sessionIds) ? w.sessionIds.map(String) : [],
+      }))
+    } catch { workspaces = [] }
+    let archived = new Set()
+    try {
+      const ids = reg.archivedSessionIds
+      if (Array.isArray(ids)) archived = new Set(ids.map(String))
+    } catch {}
+    return { workspaces, archived, ok: true }
+  }
+
   async function listSessions(force) {
     const now = Date.now()
     if (!force && listCache.items && now - listCache.at < 900) return listCache.items
     let items
     if (await rpcMode()) {
       const v = await callNew('list', { _request: {} })
-      /* 0.1.7 起没有 workspace.list 了，拿不到归档名单：只过滤子代理，
-         归档会话偶尔会出现在列表里（不影响使用） */
-      items = (v?.items ?? []).filter((it) => !it.origin)
+      const ws = workspaceView()
+      items = (v?.items ?? [])
+        .filter((it) => !it.origin)                       /* 子代理不进列表 */
+        .filter((it) => !ws.archived.has(String(it.sessionId)))  /* 归档的不显示 */
     } else {
       const [v, wv] = await Promise.all([
         httpOld('session.list', {}),
@@ -646,12 +670,46 @@ export function apply(ctx, config) {
     }
     if (path === '/sessions') {
       const items = await listSessions()
+      const ws = workspaceView()
+      /* 会话 → 工作区。工作区实体自带 sessionIds，但只覆盖已登记的；
+       * 没登记的按 cwd 路径兜底匹配，再不行归到「其他」。 */
+      const bySession = new Map()
+      for (const w of ws.workspaces) {
+        for (const sid of w.sessionIds) bySession.set(sid, w.id)
+      }
+      const byPath = new Map(ws.workspaces.filter((w) => w.path).map((w) => [w.path, w.id]))
+      const groups = []
+      const groupIndex = new Map()
+      const ensureGroup = (id, name, path) => {
+        let g = groupIndex.get(id)
+        if (!g) {
+          g = { id, name, path, count: 0 }
+          groupIndex.set(id, g)
+          groups.push(g)
+        }
+        return g
+      }
+      for (const w of ws.workspaces) ensureGroup(w.id, w.title || String(w.path).split('/').filter(Boolean).pop() || '工作区', w.path)
+      const rows = []
+      for (const it of items) {
+        const sid = String(it.sessionId)
+        let gid = bySession.get(sid)
+        if (!gid && it.cwd) gid = byPath.get(String(it.cwd))
+        if (!gid) gid = 'other'
+        const g = ensureGroup(gid, gid === 'other' ? '其他' : (groupIndex.get(gid)?.name ?? '工作区'), '')
+        g.count += 1
+        rows.push({
+          id: sid, title: titleOf(it), running: !!it.running,
+          blank: !!it.blank, updatedAt: it.updatedAt ?? 0,
+          group: gid, groupName: g.name,
+        })
+      }
+      const nonEmpty = groups.filter((g) => g.count > 0)
       return sendJson(res, 200, {
         ok: true,
-        sessions: items.slice(0, 40).map((it) => ({
-          id: it.sessionId, title: titleOf(it), running: !!it.running,
-          blank: !!it.blank, updatedAt: it.updatedAt ?? 0,
-        })),
+        grouped: ws.ok && nonEmpty.length > 0,
+        groups: ws.ok ? nonEmpty : [],
+        sessions: rows.slice(0, 40),
       })
     }
     /* ---- 路径式（笔端 downloadFile 会丢 query，缓存只能走这里）----

@@ -22,7 +22,10 @@ DSH 的 web API（`/api/*`）是给浏览器用的：一次会话历史读返回
 - **长度截断**：单条消息默认截到 6000 字符（可配），避免糊满小屏
 - **标题/上下文百分比**：标题取 `projections.values.title`；
   上下文占用取 `projections.values.contextPressure`，换算成 `pct`
-- **归档过滤**：仅 DSH ≤0.1.1（0.1.7 起没有 `workspace.list` 了，归档会话可能出现在列表里，不影响使用）
+- **归档过滤**：读宿主 `workspaceRegistry.archivedSessionIds`（0.1.7 删的是 `workspace.list` 这个 RPC，
+  服务本身还在），归档会话不再出现在列表里
+- **工作区分组**：`/sessions` 带 `groups[]` 与每条会话的 `group`/`groupName`，读宿主
+  `workspaceRegistry.list()`；没登记工作区的会话按 `cwd` 兜底匹配，再不行归「其他」
 - **长轮询**：`/watch` 挂起最多 25 秒，会话一有动静立刻返回（近似「服务器主动推送」）
 - **运行时审批**：DSH 的 `approval/request` 是瀑布事件，浏览器桥在没开网页时会把请求挂死。
   插件用 `prepend` 抢在最前，判据是「有没有 `/watch` 长轮询挂着」——只有笔端真的在盯着时才接管，
@@ -77,7 +80,7 @@ dsh plugin --profile web add https://github.com/panderQWQ/pen-dsh-gateway/archiv
 
 ```bash
 curl -s http://127.0.0.1:3080/api/pen/health
-# {"ok":true,"plugin":"pen-gateway","version":"1.3.0"}
+# {"ok":true,"plugin":"pen-gateway","version":"1.4.0"}
 ```
 
 ### 让笔连得上（网络与防火墙）
@@ -118,7 +121,7 @@ curl -s http://127.0.0.1:3080/api/pen/sessions | head -c 300
 | 方法 | 路径 | 说明 |
 |---|---|---|
 | GET/POST | `/api/pen/health` | 探活 |
-| GET/POST | `/api/pen/sessions` | 会话列表 `{id,title,running,blank,updatedAt}`（最多 40 条） |
+| GET/POST | `/api/pen/sessions` | 会话列表 `{id,title,running,blank,updatedAt,group,groupName}` + `groups[]`、`grouped`（最多 40 条） |
 | GET/POST | `/api/pen/tail?sessionId=&n=` | 尾部 n 条消息 + `running` + `ctx` |
 | GET/POST | `/api/pen/snapshot?sessionId=&n=` | 完整快照（最多 400 条，返回 `savedAt`） |
 | **GET** | `/api/pen/s/<sessionId>` | 路径式快照（缓存用，默认 120 条，无 query） |
