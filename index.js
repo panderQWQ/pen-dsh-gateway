@@ -669,7 +669,8 @@ export function apply(ctx, config) {
       return sendJson(res, 200, { ok: true, plugin: 'pen-gateway', version: PLUGIN_VERSION })
     }
     if (path === '/sessions') {
-      const items = await listSessions()
+      /* 先截断再分组：否则组头条数会与实际渲染的行数对不上 */
+      const items = (await listSessions()).slice(0, 40)
       const ws = workspaceView()
       /* 会话 → 工作区。工作区实体自带 sessionIds，但只覆盖已登记的；
        * 没登记的按 cwd 路径兜底匹配，再不行归到「其他」。 */
@@ -704,12 +705,23 @@ export function apply(ctx, config) {
           group: gid, groupName: g.name,
         })
       }
+      /* 分组按「组内最近活跃」排序，比注册顺序更符合直觉；「其他」永远垫底 */
+      const lastAt = new Map()
+      for (const r of rows) {
+        const cur = lastAt.get(r.group) ?? 0
+        if (r.updatedAt > cur) lastAt.set(r.group, r.updatedAt)
+      }
       const nonEmpty = groups.filter((g) => g.count > 0)
+      nonEmpty.sort((a, b) => {
+        if (a.id === 'other') return 1
+        if (b.id === 'other') return -1
+        return (lastAt.get(b.id) ?? 0) - (lastAt.get(a.id) ?? 0)
+      })
       return sendJson(res, 200, {
         ok: true,
         grouped: ws.ok && nonEmpty.length > 0,
         groups: ws.ok ? nonEmpty : [],
-        sessions: rows.slice(0, 40),
+        sessions: rows,
       })
     }
     /* ---- 路径式（笔端 downloadFile 会丢 query，缓存只能走这里）----
