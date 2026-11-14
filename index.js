@@ -36,7 +36,7 @@ import { networkInterfaces } from 'node:os'
 export const name = 'pen-gateway'
 export const inject = ['webServer']
 
-const PLUGIN_VERSION = '1.2.2'
+const PLUGIN_VERSION = '1.3.0'
 
 export const Config = z.object({
   /** 旧版 HTTP 回退通道的目标端口（宿主 webserver） */
@@ -578,11 +578,17 @@ export function apply(ctx, config) {
         preset = presets.current(session)
       }
     } catch {}
+    const sandbox = state?.sandbox ?? null
     return {
       live: !!session,
       preset,
-      presetName: (options.find((o) => o.value === preset)?.name) ?? (preset === 'custom' ? '自定义' : null),
-      sandbox: state?.sandbox ?? null,
+      /* DSH 侧预设常常只有 key 没有 name，笔上直接显示英文很别扭：补一层中文别名 */
+      presetName: (THEME_PRESET_NAME[preset])
+        ?? (options.find((o) => o.value === preset)?.name)
+        ?? (preset === 'custom' ? '自定义' : null),
+      sandbox,
+      sandboxName: sandbox ? (SANDBOX_LABEL[sandbox] ?? sandbox) : null,
+      sandboxOptions: SANDBOX_MODES.map((m) => ({ value: m, name: SANDBOX_LABEL[m], current: m === sandbox })),
       approval: state?.approval ?? null,
       presets: options.map((o) => ({
         value: String(o.value),
@@ -598,6 +604,34 @@ export function apply(ctx, config) {
     if (!presets || typeof presets.set !== 'function') throw new Error('permission/unavailable: 宿主没有 permissionPresets 服务')
     if (!session) throw new Error('permission/session-idle: 会话未激活，先在笔端发一条消息再改权限')
     presets.set(session, name)
+    return permOf(sessionId)
+  }
+
+  /* 单独的沙盒档位切换：不动审批策略，只写一条 sandbox/mode 事件。
+   * 这是 dsh-sandbox-policy 的官方写路径（setSandboxMode 内部就是 append）。 */
+  const SANDBOX_MODES = ['read-only', 'workspace-write', 'danger-full-access']
+  const THEME_PRESET_NAME = {
+    'read-only': '只读',
+    'workspace-write': '工作区可写',
+    'danger-full-access': '完全访问',
+    'auto': '自动放行',
+    'custom': '自定义',
+  }
+  const SANDBOX_LABEL = {
+    'read-only': '只读',
+    'workspace-write': '工作区可写',
+    'danger-full-access': '完全访问',
+  }
+
+  function setSandbox(sessionId, mode) {
+    if (!SANDBOX_MODES.includes(mode)) {
+      throw new Error(`sandbox/invalid-mode: 档位只能是 ${SANDBOX_MODES.join(' / ')}`)
+    }
+    const session = liveSessionOf(sessionId)
+    if (!session) throw new Error('permission/session-idle: 会话未激活，先在笔端发一条消息再改沙盒')
+    if (typeof session.append !== 'function') throw new Error('sandbox/unavailable: 拿不到可写的会话对象')
+    session.append('sandbox/mode', { mode })
+    ctx.logger?.info?.(`[pen-gateway] 沙盒档位 → ${mode}（${sessionId.slice(-8)}）`)
     return permOf(sessionId)
   }
 
@@ -740,6 +774,20 @@ export function apply(ctx, config) {
         }
       }
       return sendJson(res, 200, { ok: true, ...permOf(sessionId) })
+    }
+    if (path === '/sandbox') {
+      const sessionId = String(q.get('sessionId') ?? body.sessionId ?? '')
+      const mode = String(q.get('mode') ?? body.mode ?? '')
+      if (!sessionId) return sendJson(res, 200, { ok: false, error: 'sessionId required' })
+      if (!mode) {
+        const p = permOf(sessionId)
+        return sendJson(res, 200, { ok: true, sandbox: p.sandbox, sandboxName: p.sandboxName, options: p.sandboxOptions, live: p.live })
+      }
+      try {
+        return sendJson(res, 200, { ok: true, ...setSandbox(sessionId, mode) })
+      } catch (e) {
+        return sendJson(res, 200, { ok: false, error: String(e?.message ?? e), ...permOf(sessionId) })
+      }
     }
     if (path === '/prompt') {
       const sessionId = String(q.get('sessionId') ?? body.sessionId ?? '')

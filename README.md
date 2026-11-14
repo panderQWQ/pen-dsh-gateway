@@ -30,6 +30,8 @@ DSH 的 web API（`/api/*`）是给浏览器用的：一次会话历史读返回
   （所以「笔开着但人不在旁边」绝不会把请求挂死）。浏览器的 `unavailable`（没有 UI 在听）
   不算结论，不会抢掉笔端的应答。笔端没在盯着则完全不插手
 - **权限管理**：`/perm` 读取/切换 DSH 权限预设（审批策略 + 沙箱档位），走宿主的 `permissionPresets` 服务
+- **沙盒档位单改**：`/sandbox` 只切换文件读写范围（只读 / 工作区可写 / 完全访问），
+  写的是 DSH 官方 `sandbox/mode` 事件，不连带改审批策略
 - **纯路径式缓存接口**：`/s/<id>`、`/h/<hex>`。
   有些嵌入式运行时（如有道词典笔的 falcon）**用 `downloadFile` 下载时会丢掉 URL 的 query**，
   所以缓存类接口必须无 query，插件为此专门提供了路径式版本
@@ -75,7 +77,7 @@ dsh plugin --profile web add https://github.com/panderQWQ/pen-dsh-gateway/archiv
 
 ```bash
 curl -s http://127.0.0.1:3080/api/pen/health
-# {"ok":true,"plugin":"pen-gateway","version":"1.2.2"}
+# {"ok":true,"plugin":"pen-gateway","version":"1.3.0"}
 ```
 
 ### 让笔连得上（网络与防火墙）
@@ -132,6 +134,8 @@ curl -s http://127.0.0.1:3080/api/pen/sessions | head -c 300
 | GET/POST | `/api/pen/approve?id=&allow=` | 批准/拒绝（`allow=0` 为拒绝） |
 | GET/POST | `/api/pen/perm?sessionId=` | 权限预设目录 + 当前值 |
 | GET/POST | `/api/pen/perm?sessionId=&preset=` | 切换权限预设 |
+| GET/POST | `/api/pen/sandbox?sessionId=` | 读沙盒档位 + 三个可选档位 |
+| GET/POST | `/api/pen/sandbox?sessionId=&mode=` | 单改沙盒档位（`read-only`/`workspace-write`/`danger-full-access`） |
 | GET/POST | `/api/pen/cfg?text=` | 回显文本（query 版，桌面调试用） |
 
 返回体一律 `{ok:true, ...}` / `{ok:false, error:"..."}`，HTTP 状态码保持 200，方便嵌入式端解析。
