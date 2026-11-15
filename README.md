@@ -33,6 +33,9 @@ DSH 的 web API（`/api/*`）是给浏览器用的：一次会话历史读返回
   （所以「笔开着但人不在旁边」绝不会把请求挂死）。浏览器的 `unavailable`（没有 UI 在听）
   不算结论，不会抢掉笔端的应答。笔端没在盯着则完全不插手
 - **权限管理**：`/perm` 读取/切换 DSH 权限预设（审批策略 + 沙箱档位），走宿主的 `permissionPresets` 服务
+- **指令系统**：`/commands` 列出该会话可用的 DSH 斜杠指令（走宿主 `commands` 服务，
+  agent-scoped，按会话缓存 30s）；`/run` 执行 `/指令 参数`，返回指令回执或错误
+  （`execute` 返回 undefined 视为未知指令）
 - **沙盒档位单改**：`/sandbox` 只切换文件读写范围（只读 / 工作区可写 / 完全访问），
   写的是 DSH 官方 `sandbox/mode` 事件，不连带改审批策略
 - **纯路径式缓存接口**：`/s/<id>`、`/h/<hex>`。
@@ -80,7 +83,7 @@ dsh plugin --profile web add https://github.com/panderQWQ/pen-dsh-gateway/archiv
 
 ```bash
 curl -s http://127.0.0.1:3080/api/pen/health
-# {"ok":true,"plugin":"pen-gateway","version":"1.4.0"}
+# {"ok":true,"plugin":"pen-gateway","version":"1.5.0"}
 ```
 
 ### 让笔连得上（网络与防火墙）
@@ -139,6 +142,8 @@ curl -s http://127.0.0.1:3080/api/pen/sessions | head -c 300
 | GET/POST | `/api/pen/perm?sessionId=&preset=` | 切换权限预设 |
 | GET/POST | `/api/pen/sandbox?sessionId=` | 读沙盒档位 + 三个可选档位 |
 | GET/POST | `/api/pen/sandbox?sessionId=&mode=` | 单改沙盒档位（`read-only`/`workspace-write`/`danger-full-access`） |
+| GET/POST | `/api/pen/commands?sessionId=` | 该会话可用的 `/指令` 列表（`refresh=1` 强刷） |
+| GET/POST | `/api/pen/run?sessionId=&line=` | 执行指令（`line` 以 `/` 开头的完整行） |
 | GET/POST | `/api/pen/cfg?text=` | 回显文本（query 版，桌面调试用） |
 
 返回体一律 `{ok:true, ...}` / `{ok:false, error:"..."}`，HTTP 状态码保持 200，方便嵌入式端解析。

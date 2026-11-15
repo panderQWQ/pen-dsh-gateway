@@ -15,6 +15,8 @@
  *   POST /api/pen/new {cwd?}              → {ok, sessionId} （建新会话）
  *   GET  /api/pen/approvals?sessionId=    → {approvals:[{id,toolName,reason,…}]}（待审批）
  *   POST /api/pen/approve {id,allow}      → {ok, outcome}  （笔端批准/拒绝）
+ *   GET  /api/pen/commands?sessionId=     → {commands:[{name,description,inputHint}]}
+ *   POST /api/pen/run {sessionId,line}    → 执行 /指令（返回 {kind,text}）
  *   GET  /api/pen/perm?sessionId=         → {preset,presets:[…],approval,sandbox}
  *   POST /api/pen/perm {sessionId,preset} → 切换权限预设
  *
@@ -36,7 +38,7 @@ import { networkInterfaces } from 'node:os'
 export const name = 'pen-gateway'
 export const inject = ['webServer']
 
-const PLUGIN_VERSION = '1.4.0'
+const PLUGIN_VERSION = '1.5.0'
 
 export const Config = z.object({
   /** 旧版 HTTP 回退通道的目标端口（宿主 webserver） */
@@ -186,12 +188,12 @@ export function apply(ctx, config) {
   let rpcSeq = 0
   let probeState = { v: null, at: 0 }
 
-  async function gw(method, args) {
+  async function gw(method, args, namespace) {
     const service = safeGet('typertGateway')
     if (!service || typeof service.invoke !== 'function') {
       throw new Error('gateway/unavailable: typertGateway 服务不存在')
     }
-    return await service.invoke({ namespace: 'session', method, args })
+    return await service.invoke({ namespace: namespace ?? 'session', method, args })
   }
 
   async function callNew(method, args) {
@@ -659,6 +661,39 @@ export function apply(ctx, config) {
     return permOf(sessionId)
   }
 
+  /* ============================ 指令系统（/slash commands） ============================
+   * commands/list 与 commands/execute 是 agent-scoped 端点：args 里带 agentId，
+   * 网关按 wire 解析出 agent 上下文后调用。execute 传的是整行（含 / 开头）。 */
+
+  let cmdCache = { at: 0, byAgent: new Map() }   // sessionId → [{name,description,input}]
+  const CMD_TTL = 30_000
+
+  async function commandsOf(sessionId, force) {
+    const now = Date.now()
+    const hit = cmdCache.byAgent.get(sessionId)
+    if (!force && hit && now - cmdCache.at < CMD_TTL) return hit
+    const list = await gw('list', { agentId: sessionId }, 'commands')
+    const rows = (Array.isArray(list) ? list : []).map((c) => ({
+      name: String(c?.name ?? ''),
+      description: String(c?.description ?? ''),
+      inputHint: c?.input ? String(c.input.hint ?? '') : '',
+    })).filter((c) => c.name)
+    cmdCache.at = now
+    cmdCache.byAgent.set(sessionId, rows)
+    return rows
+  }
+
+  async function runCommand(sessionId, line) {
+    const out = await gw('execute', { agentId: sessionId, line, submittedAttachments: [] }, 'commands')
+    /* 返回 undefined = 不是指令（未以 / 开头或没匹配上）；由调用方降级成普通消息 */
+    if (out === undefined || out === null) return null
+    return {
+      commandId: out?.commandId ? String(out.commandId) : '',
+      kind: out?.result?.kind === 'error' ? 'error' : 'success',
+      text: out?.result?.text ? String(out.result.text) : '',
+    }
+  }
+
   /* ============================ /api/pen 路由 ============================
    * GET/POST 双支持：笔端原生 http 的 POST body 能力未验证，全走 GET + query；
    * 桌面侧调试可用 POST JSON。 */
@@ -857,6 +892,32 @@ export function apply(ctx, config) {
         return sendJson(res, 200, { ok: true, ...setSandbox(sessionId, mode) })
       } catch (e) {
         return sendJson(res, 200, { ok: false, error: String(e?.message ?? e), ...permOf(sessionId) })
+      }
+    }
+    if (path === '/commands') {
+      const sessionId = String(q.get('sessionId') ?? body.sessionId ?? '')
+      const force = (q.get('refresh') ?? body.refresh) === '1'
+      if (!sessionId) return sendJson(res, 200, { ok: false, error: 'sessionId required' })
+      try {
+        const list = await commandsOf(sessionId, force)
+        return sendJson(res, 200, { ok: true, commands: list })
+      } catch (e) {
+        return sendJson(res, 200, { ok: false, error: String(e?.message ?? e), commands: [] })
+      }
+    }
+    if (path === '/run') {
+      const sessionId = String(q.get('sessionId') ?? body.sessionId ?? '')
+      const line = String(q.get('line') ?? body.line ?? '').trim()
+      if (!sessionId || !line) return sendJson(res, 200, { ok: false, error: 'sessionId/line required' })
+      if (!line.startsWith('/')) return sendJson(res, 200, { ok: false, error: '指令要以 / 开头，例如 /compact' })
+      try {
+        const r = await runCommand(sessionId, line)
+        if (r === null) {
+          return sendJson(res, 200, { ok: false, error: `没有这个指令：${line.split(/\s+/)[0]}（/commands 可看全部）` })
+        }
+        return sendJson(res, 200, { ok: r.kind === 'success', kind: r.kind, text: r.text, commandId: r.commandId })
+      } catch (e) {
+        return sendJson(res, 200, { ok: false, error: String(e?.message ?? e) })
       }
     }
     if (path === '/prompt') {
