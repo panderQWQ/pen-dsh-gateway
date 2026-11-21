@@ -19,6 +19,9 @@ DSH 的 web API（`/api/*`）是给浏览器用的：一次会话历史读返回
   首次调用探测一次通道，之后记住
 - **折叠会话**：`assistant/chunk`、`reasoning`、`tool` 事件全部丢掉，
   只保留 `user/message` 与 `assistant/message` 的文本块
+- **过滤系统注入**：DSH 会把 `runtime-context`（几 KB 英文 runtime 快照）、`tool-jobs`、
+  `compact-checkpoint`、`model-selection`、`user-approval` 等塞成 `user/message`。
+  只显示 `source.kind === 'user'` 的真人消息，跟官方 UI 一致——英文不再占满对话
 - **长度截断**：单条消息默认截到 6000 字符（可配），避免糊满小屏
 - **标题/上下文百分比**：标题取 `projections.values.title`；
   上下文占用取 `projections.values.contextPressure`，换算成 `pct`
@@ -83,7 +86,7 @@ dsh plugin --profile web add https://github.com/panderQWQ/pen-dsh-gateway/archiv
 
 ```bash
 curl -s http://127.0.0.1:3080/api/pen/health
-# {"ok":true,"plugin":"pen-gateway","version":"1.5.0"}
+# {"ok":true,"plugin":"pen-gateway","version":"1.5.1"}
 ```
 
 ### 让笔连得上（网络与防火墙）

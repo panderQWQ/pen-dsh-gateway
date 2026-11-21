@@ -38,7 +38,7 @@ import { networkInterfaces } from 'node:os'
 export const name = 'pen-gateway'
 export const inject = ['webServer']
 
-const PLUGIN_VERSION = '1.5.0'
+const PLUGIN_VERSION = '1.5.1'
 
 export const Config = z.object({
   /** 旧版 HTTP 回退通道的目标端口（宿主 webserver） */
@@ -127,6 +127,19 @@ function messageOfEvent(ev) {
   return (m && typeof m === 'object' && Array.isArray(m.content)) ? m : undefined
 }
 
+/* DSH 会把系统通知塞成 user/message（source.kind 不是 user）：runtime-context
+ * 每条几 KB 英文，tool-jobs / compact-checkpoint / model-selection / user-approval
+ * 也都不是人打的字。官方 UI 只把 source.kind==='user' 当用户气泡，笔端照做。 */
+const SYSTEM_MESSAGE_KINDS = new Set([
+  'runtime-context', 'tool-jobs', 'compact-checkpoint',
+  'model-selection', 'user-approval', 'webhook', 'schedule',
+  'cordis-host-runner',
+])
+function isSystemUserMessage(msg) {
+  const kind = msg?.source?.kind
+  return typeof kind === 'string' && kind !== 'user' && SYSTEM_MESSAGE_KINDS.has(kind)
+}
+
 /**
  * 把一页事件折成 [{role, text, seq}]。
  * 只保留 user/message 与 assistant/message 的文本块（跳过 reasoning/tool/chunk）。
@@ -140,6 +153,7 @@ function foldEvents(events, maxMsgChars) {
     if (ev.type !== 'user/message' && ev.type !== 'assistant/message') continue
     const msg = messageOfEvent(ev)
     if (!msg) continue
+    if (ev.type === 'user/message' && isSystemUserMessage(msg)) continue
     const text = textOfContent(msg.content)
     if (!text) continue
     out.push({ role: ev.type === 'user/message' ? 'user' : 'assistant', text: clip(text, maxMsgChars), seq: ev.seq ?? 0 })
