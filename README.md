@@ -86,7 +86,7 @@ dsh plugin --profile web add https://github.com/panderQWQ/pen-dsh-gateway/archiv
 
 ```bash
 curl -s http://127.0.0.1:3080/api/pen/health
-# {"ok":true,"plugin":"pen-gateway","version":"1.5.1"}
+# {"ok":true,"plugin":"pen-gateway","version":"1.5.2"}
 ```
 
 ### 让笔连得上（网络与防火墙）
@@ -167,7 +167,7 @@ curl -s http://127.0.0.1:3080/api/pen/sessions | head -c 300
 | `port` | `3080` | DSH web 端口（仅旧版 HTTP 回退通道用） |
 | `trustedHosts` | `[]` | 额外放行的 Host，形如 `192.168.8.7:3080` |
 | `newSessionCwd` | `''` | `/new` 新建会话的工作目录 |
-| `maxMsgChars` | `6000` | 单条消息最大字符数 |
+| `maxMsgChars` | `20000` | 单条消息最大字符数（`0` = 不截断） |
 | `approvals` | `true` | 笔端在线时把 DSH 审批请求转给笔端弹窗 |
 
 ## 工作原理

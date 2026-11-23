@@ -38,7 +38,7 @@ import { networkInterfaces } from 'node:os'
 export const name = 'pen-gateway'
 export const inject = ['webServer']
 
-const PLUGIN_VERSION = '1.5.1'
+const PLUGIN_VERSION = '1.5.2'
 
 export const Config = z.object({
   /** 旧版 HTTP 回退通道的目标端口（宿主 webserver） */
@@ -47,8 +47,8 @@ export const Config = z.object({
   trustedHosts: z.array(z.string()).default([]),
   /** /api/pen/new 建新会话的默认 cwd */
   newSessionCwd: z.string().default(''),
-  /** 单条消息回给笔端的最大字符数 */
-  maxMsgChars: z.natural().default(6000),
+  /** 单条消息回给笔端的最大字符数（0 = 不截断；默认放宽到 20000 以免长回复被省略号砍） */
+  maxMsgChars: z.natural().default(20000),
   /** 笔端在线时把 DSH 的审批请求转给笔端弹窗（默认开） */
   approvals: z.boolean().default(true),
 })
@@ -100,6 +100,7 @@ function readJsonBody(req) {
 
 function clip(s, max) {
   if (typeof s !== 'string') return ''
+  if (!max || max <= 0) return s          /* 0 / 负数 = 不截断 */
   return s.length <= max ? s : s.slice(0, max) + '…'
 }
 
@@ -163,7 +164,7 @@ function foldEvents(events, maxMsgChars) {
 
 export function apply(ctx, config) {
   const port = config.port ?? 3080
-  const maxMsgChars = config.maxMsgChars ?? 6000
+  const maxMsgChars = config.maxMsgChars ?? 20000
 
   /* 信任主机 = loopback + 本机所有 IPv4:port + 配置追加 */
   const trusted = new Set(config.trustedHosts ?? [])
