@@ -86,7 +86,7 @@ dsh plugin --profile web add https://github.com/panderQWQ/pen-dsh-gateway/archiv
 
 ```bash
 curl -s http://127.0.0.1:3080/api/pen/health
-# {"ok":true,"plugin":"pen-gateway","version":"1.5.2"}
+# {"ok":true,"plugin":"pen-gateway","version":"1.5.3"}
 ```
 
 ### 让笔连得上（网络与防火墙）
@@ -133,7 +133,7 @@ curl -s http://127.0.0.1:3080/api/pen/sessions | head -c 300
 | **GET** | `/api/pen/s/<sessionId>` | 路径式快照（缓存用，默认 120 条，无 query） |
 | **GET** | `/api/pen/h/<hex>` | 回显 hex 编码的文本（笔端写配置文件用，无 query） |
 | GET/POST | `/api/pen/before?sessionId=&seq=&n=` | `seq` 之前的 n 条（往上翻页） |
-| GET/POST | `/api/pen/watch?sessionId=&since=&timeout=` | 长轮询，`since(updatedAt)` 之后有变化就返回 |
+| GET/POST | `/api/pen/watch?sessionId=&since=&sinceSeq=&timeout=` | 长轮询；`since(updatedAt)` **或** 日志 seq 推进都算变化，返回带 `maxSeq` |
 | GET/POST | `/api/pen/prompt?sessionId=&text=&mode=queue\|steer` | 发消息 |
 | GET/POST | `/api/pen/new?cwd=` | 新建会话 |
 | GET/POST | `/api/pen/models?sessionId=` | 模型列表（含 `current`） |

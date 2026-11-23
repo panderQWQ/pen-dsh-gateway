@@ -38,7 +38,7 @@ import { networkInterfaces } from 'node:os'
 export const name = 'pen-gateway'
 export const inject = ['webServer']
 
-const PLUGIN_VERSION = '1.5.2'
+const PLUGIN_VERSION = '1.5.3'
 
 export const Config = z.object({
   /** 旧版 HTTP 回退通道的目标端口（宿主 webserver） */
@@ -387,7 +387,9 @@ export function apply(ctx, config) {
       }
     }
     const trimmed = messages.slice(-cap)
-    return { running: !!me?.running, title: me ? titleOf(me) : '', ctx: ctxInfo, messages: trimmed, count: trimmed.length, hasMore }
+    let maxSeq = -1
+    for (const mm of trimmed) if (typeof mm.seq === 'number' && mm.seq > maxSeq) maxSeq = mm.seq
+    return { running: !!me?.running, title: me ? titleOf(me) : '', ctx: ctxInfo, messages: trimmed, count: trimmed.length, hasMore, maxSeq }
   }
 
   /** seq 之前的若干条（往上翻） */
@@ -839,26 +841,43 @@ export function apply(ctx, config) {
       const since = parseInt(q.get('since') ?? body.since ?? '0', 10) || 0
       const waitMs = Math.min(Math.max(parseInt(q.get('timeout') ?? body.timeout ?? '12', 10) * 1000 || 12000, 1000), 25000)
       if (!sessionId) return sendJson(res, 200, { ok: false, error: 'sessionId required' })
+      /* since2 = 笔端已见到的最大消息 seq。只看 updatedAt 不够：
+       * DSH 的 updatedAt 有时不随新事件推进，会导致「回话了但不显示」。 */
+      const sinceSeq = parseInt(q.get('sinceSeq') ?? body.sinceSeq ?? '-1', 10)
       const t0 = Date.now()
       let changed = false
+      let lastSeq = -1
       activeWatches += 1
       try {
-      while (Date.now() - t0 < waitMs) {
-        if (pendingApprovals(sessionId).length) { changed = true; break }
-        try {
-          const items = await listSessions(true)
-          const me = items.find((it) => it.sessionId === sessionId)
-          const upd = me?.updatedAt ?? 0
-          if (upd > since) { changed = true; break }
-        } catch {}
-        await new Promise((r) => setTimeout(r, 400))
-      }
+        while (Date.now() - t0 < waitMs) {
+          if (pendingApprovals(sessionId).length) { changed = true; break }
+          try {
+            const items = await listSessions(true)
+            const me = items.find((it) => it.sessionId === sessionId)
+            const upd = me?.updatedAt ?? 0
+            if (upd > since) { changed = true; break }
+            /* 时间戳没动也要看日志游标：有新事件就算变 */
+            if (Number.isFinite(sinceSeq) && sinceSeq >= 0) {
+              const cur = await cursorOf(sessionId).catch(() => null)
+              if (typeof cur === 'number') {
+                lastSeq = cur
+                if (cur > sinceSeq) { changed = true; break }
+              }
+            }
+          } catch {}
+          await new Promise((r) => setTimeout(r, 400))
+        }
       } finally { activeWatches = Math.max(0, activeWatches - 1) }
       try {
         const t = await foldHistory(sessionId, 6, { wantMeta: true })
         const items2 = await listSessions()
         const me2 = items2.find((it) => it.sessionId === sessionId)
-        return sendJson(res, 200, { ok: true, changed, updatedAt: me2?.updatedAt ?? 0, ...t, approvals: pendingApprovals(sessionId), waitedMs: Date.now() - t0 })
+        const seqNow = t.maxSeq ?? lastSeq
+        return sendJson(res, 200, {
+          ok: true, changed, updatedAt: me2?.updatedAt ?? 0,
+          maxSeq: typeof seqNow === 'number' ? seqNow : -1,
+          ...t, approvals: pendingApprovals(sessionId), waitedMs: Date.now() - t0,
+        })
       } catch (e) {
         return sendJson(res, 200, { ok: false, error: String(e?.message ?? e) })
       }
