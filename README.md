@@ -13,7 +13,9 @@ DSH 的 web API（`/api/*`）是给浏览器用的：一次会话历史读返回
 
 ## 特性
 
-- **进程内 RPC，自动适配版本**：DSH 0.1.7+ 直接调用宿主进程内的 `typertGateway`
+- **进程内 RPC，自动适配版本**：DSH 0.1.7+ 直接调用宿主进程内的 `typertGateway`；
+  0.2.2+ 起 gateway 强制要求 `peer`，插件借用宿主连接服务的 owner `browserPeer`，
+  绕开 `remoteAccess` 授权，无需浏览器登录
   （绕开新版 `/api` 的浏览器鉴权栅栏，非浏览器的 HTTP 回环 RPC 会被 401 拒绝）；
   DSH ≤0.1.1 自动回退 HTTP loopback（老的 `session.history` API）。
   首次调用探测一次通道，之后记住
@@ -86,7 +88,7 @@ dsh plugin --profile web add https://github.com/panderQWQ/pen-dsh-gateway/archiv
 
 ```bash
 curl -s http://127.0.0.1:3080/api/pen/health
-# {"ok":true,"plugin":"pen-gateway","version":"1.5.3"}
+# {"ok":true,"plugin":"pen-gateway","version":"1.6.0"}
 ```
 
 ### 让笔连得上（网络与防火墙）

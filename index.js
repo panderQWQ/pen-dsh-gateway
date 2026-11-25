@@ -36,9 +36,9 @@ import z from '@deepseek-ai/schemastery'
 import { networkInterfaces } from 'node:os'
 
 export const name = 'pen-gateway'
-export const inject = ['webServer']
+export const inject = ['webServer']   // connection 用 safeGet 可选读取，避免旧宿主缺服务时加载失败
 
-const PLUGIN_VERSION = '1.5.3'
+const PLUGIN_VERSION = '1.6.0'
 
 export const Config = z.object({
   /** 旧版 HTTP 回退通道的目标端口（宿主 webserver） */
@@ -191,6 +191,22 @@ export function apply(ctx, config) {
     try { return ctx.get(key) } catch { return undefined }
   }
 
+  /* DSH 0.2.2+ 的 typertGateway.invoke 强制要求 request.peer：
+   * 非 owner 还要过 remoteAccess.decide 授权。宿主的连接服务持有一个
+   * owner 身份的 browserPeer，借用它即可让插件像宿主自己一样调用 RPC。
+   * 旧版（≤0.1.7）没有这个要求，peer 传了也会被忽略，所以是无害兼容。 */
+  function ownerPeer() {
+    const conn = safeGet('connection')
+    return conn?.browserPeer ?? undefined
+  }
+
+  function invReq(namespace, method, args) {
+    const req = { namespace, method, args }
+    const peer = ownerPeer()
+    if (peer) req.peer = peer
+    return req
+  }
+
   function errText(e) {
     if (e && typeof e === 'object') {
       const code = typeof e.code === 'string' ? e.code : ''
@@ -208,7 +224,7 @@ export function apply(ctx, config) {
     if (!service || typeof service.invoke !== 'function') {
       throw new Error('gateway/unavailable: typertGateway 服务不存在')
     }
-    return await service.invoke({ namespace: namespace ?? 'session', method, args })
+    return await service.invoke(invReq(namespace ?? 'session', method, args))
   }
 
   async function callNew(method, args) {
@@ -252,7 +268,7 @@ export function apply(ctx, config) {
     let ok = false
     if (service && typeof service.invoke === 'function') {
       try {
-        await service.invoke({ namespace: 'session', method: 'modelCatalog', args: {} })
+        await service.invoke(invReq('session', 'modelCatalog', {}))
         ok = true
       } catch { ok = false }
     }
