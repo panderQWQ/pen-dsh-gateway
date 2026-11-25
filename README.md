@@ -88,7 +88,7 @@ dsh plugin --profile web add https://github.com/panderQWQ/pen-dsh-gateway/archiv
 
 ```bash
 curl -s http://127.0.0.1:3080/api/pen/health
-# {"ok":true,"plugin":"pen-gateway","version":"1.6.0"}
+# {"ok":true,"plugin":"pen-gateway","version":"1.7.0"}
 ```
 
 ### 让笔连得上（网络与防火墙）
@@ -147,6 +147,7 @@ curl -s http://127.0.0.1:3080/api/pen/sessions | head -c 300
 | GET/POST | `/api/pen/perm?sessionId=&preset=` | 切换权限预设 |
 | GET/POST | `/api/pen/sandbox?sessionId=` | 读沙盒档位 + 三个可选档位 |
 | GET/POST | `/api/pen/sandbox?sessionId=&mode=` | 单改沙盒档位（`read-only`/`workspace-write`/`danger-full-access`） |
+| GET/POST | `/api/pen/search?q=` | 搜会话（宿主索引可用时内容级，禁用时退化为标题扫描，返回 `mode`） |
 | GET/POST | `/api/pen/commands?sessionId=` | 该会话可用的 `/指令` 列表（`refresh=1` 强刷） |
 | GET/POST | `/api/pen/run?sessionId=&line=` | 执行指令（`line` 以 `/` 开头的完整行） |
 | GET/POST | `/api/pen/cfg?text=` | 回显文本（query 版，桌面调试用） |

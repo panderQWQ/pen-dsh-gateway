@@ -15,6 +15,7 @@
  *   POST /api/pen/new {cwd?}              → {ok, sessionId} （建新会话）
  *   GET  /api/pen/approvals?sessionId=    → {approvals:[{id,toolName,reason,…}]}（待审批）
  *   POST /api/pen/approve {id,allow}      → {ok, outcome}  （笔端批准/拒绝）
+ *   GET  /api/pen/search?q=               → {hits:[{id,title,snippet}]}（搜会话内容）
  *   GET  /api/pen/commands?sessionId=     → {commands:[{name,description,inputHint}]}
  *   POST /api/pen/run {sessionId,line}    → 执行 /指令（返回 {kind,text}）
  *   GET  /api/pen/perm?sessionId=         → {preset,presets:[…],approval,sandbox}
@@ -38,7 +39,7 @@ import { networkInterfaces } from 'node:os'
 export const name = 'pen-gateway'
 export const inject = ['webServer']   // connection 用 safeGet 可选读取，避免旧宿主缺服务时加载失败
 
-const PLUGIN_VERSION = '1.6.0'
+const PLUGIN_VERSION = '1.7.0'
 
 export const Config = z.object({
   /** 旧版 HTTP 回退通道的目标端口（宿主 webserver） */
@@ -943,6 +944,51 @@ export function apply(ctx, config) {
       } catch (e) {
         return sendJson(res, 200, { ok: false, error: String(e?.message ?? e), ...permOf(sessionId) })
       }
+    }
+    if (path === '/search') {
+      /* 先试宿主 session.search（内容级搜索）；本部署可能把 session-query 索引
+       * 关掉了（openAt:"never"），那时退化为「标题 + 最近消息」本地扫描。 */
+      const query = String(q.get('q') ?? body.q ?? '').trim()
+      if (!query) return sendJson(res, 200, { ok: false, error: 'q required', hits: [] })
+      const lc = query.toLowerCase()
+      let hits = []
+      let hasMore = false
+      let mode = 'index'
+      try {
+        const v = await callNew('search', { request: { query } })
+        const items = Array.isArray(v?.items) ? v.items : []
+        const all = await listSessions().catch(() => [])
+        const byId = new Map(all.map((it) => [String(it.sessionId), it]))
+        hits = items.map((h) => {
+          const sid = String(h?.sessionId ?? '')
+          const it = byId.get(sid)
+          return {
+            id: sid,
+            title: it ? titleOf(it) : '(已归档或不可见)',
+            snippet: String(h?.snippet ?? '').slice(0, 120),
+            updatedAt: it?.updatedAt ?? 0,
+          }
+        })
+        hasMore = !!v?.hasMore
+      } catch (e) {
+        /* 索引被禁用 / 不可用 → 本地扫描标题 */
+        mode = 'title'
+        const all = await listSessions().catch(() => [])
+        for (const it of all) {
+          const title = titleOf(it)
+          if (!title.toLowerCase().includes(lc)) continue
+          hits.push({
+            id: String(it.sessionId),
+            title,
+            snippet: String(it.cwd ?? ''),
+            updatedAt: it?.updatedAt ?? 0,
+          })
+          if (hits.length >= 30) break
+        }
+        ctx.logger?.info?.(`[pen-gateway] session.search 不可用（${errText(e)}）→ 改为按标题搜`)
+      }
+      hits.sort((a, b) => (b.updatedAt ?? 0) - (a.updatedAt ?? 0))
+      return sendJson(res, 200, { ok: true, hits, hasMore, query, mode })
     }
     if (path === '/commands') {
       const sessionId = String(q.get('sessionId') ?? body.sessionId ?? '')
